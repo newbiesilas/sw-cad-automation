@@ -1,0 +1,61 @@
+{
+  "meta": {"backend": "json", "source": "拨叉零件图(照片)人工/视觉整理", "note": "主视图=叉体平面, 原点=圆弧中心 A, 凸台轴心 O=(90,0)"},
+  "units": "mm",
+  "title_block": {"part_name": "拨叉", "material": "ZQSn6-5-5", "quantity": 1, "scale": "1:1"},
+  "views": [
+    {"name": "main", "projection": "top", "notes": "叉体平面; R54/R50 外缘, R42/R36 叉口, 端面距 A 为 3"},
+    {"name": "side", "projection": "front", "notes": "侧视: 板厚 6, 凸台 Ø29/Ø24 高 32, Ø5H7 销孔高 22"},
+    {"name": "section_AA", "projection": "section", "notes": "剖视: 台阶深 3, 肋 6->13"}
+  ],
+  "dimensions": [
+    {"name": "center_distance", "kind": "linear", "value": 90, "refs": ["A", "bore"]},
+    {"name": "r_outer_rim", "kind": "radius", "value": 54, "refs": ["fork_rim"]},
+    {"name": "r_outer", "kind": "radius", "value": 50, "refs": ["fork_spine"]},
+    {"name": "r_inner", "kind": "radius", "value": 42, "refs": ["fork_spine"]},
+    {"name": "r_inner_rim", "kind": "radius", "value": 36, "refs": ["fork_rim"]},
+    {"name": "tip_offset", "kind": "linear", "value": 3, "refs": ["A", "fork_rim"]},
+    {"name": "plate_thickness", "kind": "thickness", "value": 6, "refs": ["fork_spine"]},
+    {"name": "boss_lower_height", "kind": "depth", "value": 13, "refs": ["boss"]},
+    {"name": "boss_total_height", "kind": "depth", "value": 32, "refs": ["boss"]},
+    {"name": "pin_height", "kind": "linear", "value": 22, "refs": ["pin"]},
+    {"name": "rib_width", "kind": "linear", "value": 15, "refs": ["rib"]},
+    {"name": "neck_upper_deg", "kind": "angle", "value": 35, "refs": ["neck"]},
+    {"name": "neck_lower_deg", "kind": "angle", "value": 22, "refs": ["neck"]}
+  ],
+  "tolerances": [
+    {"name": "bore_tol", "kind": "dimension", "applies_to": "bore", "value": "H7"},
+    {"name": "pin_tol", "kind": "dimension", "applies_to": "pin", "value": "H7"},
+    {"name": "bore_perp", "kind": "frame", "applies_to": "bore", "symbol": "perpendicularity", "value": 0.025, "datum": "A"}
+  ],
+  "holes": [
+    {"name": "bore", "diameter": 16, "tolerance": "H7", "position": [90, 0], "thru": true, "axis": "z"},
+    {"name": "pin", "diameter": 5, "tolerance": "H7", "position": [90, 0, 22], "thru": true, "axis": "y"}
+  ],
+  "features": [
+    {"name": "neck", "kind": "plate", "view": "main",
+     "params": {"height": 6, "plane": "front",
+                "sketch": {"kind": "polygon", "points": [
+                  [46.765, 27.0], [80.0, 3.737], [79.834, -10.34], [48.941, -22.821]]}},
+     "_note": "颈区: 上边 -35°, 下边 +22°, 右端埋入凸台 Ø29 内"},
+    {"name": "fork_rim", "kind": "annular_sector", "view": "main",
+     "params": {"center": [0, 0], "outer_r": 54, "inner_r": 36,
+                "start_deg": 86.82, "end_deg": -86.82, "tip_x": 3, "height": 3}},
+    {"name": "fork_spine", "kind": "annular_sector", "view": "main",
+     "params": {"center": [0, 0], "outer_r": 50, "inner_r": 42,
+                "start_deg": 86.56, "end_deg": -86.56, "tip_x": 3, "height": 6}},
+    {"name": "boss", "kind": "boss", "view": "main",
+     "params": {"diameter": 29, "height": 13, "position": [90, 0],
+                "top_diameter": 24, "top_height": 32}},
+    {"name": "rib", "kind": "rib", "view": "side",
+     "params": {"plane": "top", "width": 15, "profile_points": [[40, 6], [78, 13], [78, 6]]}},
+    {"name": "tip_round", "kind": "fillet",
+     "params": {"radius": 3, "tol_mm": 1.6,
+                "edges": [[3, 53.9], [3, 49.9], [3, 41.9], [3, 35.9],
+                          [3, -35.9], [3, -41.9], [3, -49.9], [3, -53.9]]}}
+  ],
+  "warnings": [
+    "R62/R45 为颈区过渡大圆弧, 本 json 用颈边直线与 R54 相交近似",
+    "R10 颈部圆角与叉口内侧 R3 因台阶层厚度限制未建"
+  ],
+  "confidence": 0.95
+}

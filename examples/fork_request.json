@@ -1,0 +1,13 @@
+{
+  "input": {"type": "json", "path": "fork_drawing.json"},
+  "requirements": {
+    "output_dir": "output/fork",
+    "units": "mm",
+    "missing_params": "warn",
+    "assumptions": "allow",
+    "solidworks": {"build": true, "linked_drawing": true},
+    "autocad": {"enabled": true, "format": "dwg", "views": ["front", "top"]},
+    "tolerance_mm": 0.6,
+    "notes": "拨叉示例: 图纸解析(json) -> 参数映射 -> SolidWorks 参数化建模 + 联动工程图 -> AutoCAD 出图 -> 校验报告"
+  }
+}

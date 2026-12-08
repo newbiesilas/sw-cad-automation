@@ -1,0 +1,13 @@
+{
+  "status": "failed",
+  "stages": [],
+  "validation": {
+    "consistent": true,
+    "checks": [],
+    "issues": []
+  },
+  "failure_reason": "输入校验失败: input.type=json 时需要 input.data 对象或存在的 input.path",
+  "logs": [
+    "输入校验失败: input.type=json 时需要 input.data 对象或存在的 input.path"
+  ]
+}
