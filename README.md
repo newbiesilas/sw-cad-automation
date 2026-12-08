@@ -1,4 +1,4 @@
-# cad-ai-automation
+# sw-cad-automation
 
 **可接入 AI 工作流的 SolidWorks + AutoCAD 自动化 skill**：输入工程图（照片/PDF/结构化 JSON）与建模要求，自动完成 视图/尺寸/公差/孔位/特征识别 → 缺失参数提示与合理假设 → SolidWorks 参数化建模 → 多视图联动工程图 → AutoCAD 2D 出图 → 一致性校验，并输出结构化报告（特征树说明、使用参数、校验结果、失败原因）。
 

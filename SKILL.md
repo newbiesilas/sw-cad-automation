@@ -1,4 +1,4 @@
-# SKILL: cad-ai-automation
+# SKILL: sw-cad-automation
 
 可接入 AI 工作流的 SolidWorks + AutoCAD 自动化技能：把**工程图 + 建模要求**自动变成**参数化 CAD 模型 / 联动多视图工程图 / 2D 出图 / 校验报告**。
 

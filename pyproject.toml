@@ -3,13 +3,13 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cad-ai-automation"
+name = "sw-cad-automation"
 version = "0.1.0"
 description = "AI-workflow CAD automation skill: drawing parsing -> parametric SolidWorks modeling & linked multi-view drawings -> AutoCAD drafting -> validation & report"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-authors = [{ name = "cad-ai-automation contributors" }]
+authors = [{ name = "sw-cad-automation contributors" }]
 keywords = ["solidworks", "autocad", "cad", "automation", "ai", "skill", "engineering-drawing"]
 classifiers = [
     "Development Status :: 3 - Alpha",

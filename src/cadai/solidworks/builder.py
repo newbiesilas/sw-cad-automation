@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """SolidWorks 建模执行器: DesignPlan.feature_tree -> 零件特征 / 简单装配。
 
 支持的特征种类(见 param_mapper.FEATURE_SCHEMA):
@@ -259,7 +259,7 @@ class SolidWorksBuilder:
             with sb:
                 ent = sb.circle(float(pos[0]), float(pos[1]), d / 2)
                 sb.dim_diameter(f"D_{spec.name}", ent, float(pos[0]) + d, float(pos[1]))
-            feat = F.extrude_cut(self.model, sb.name, mm(depth) if depth > 0 else 0.0, direction=False)
+            feat = F.extrude_cut(self.model, sb.name, mm(depth) if depth > 0 else 0.0)
         else:
             # 横向孔: Top 平面(axis=x/y), 局部 y = TOP_Y_SIGN * z
             sb = self._start_sketch("top")
@@ -271,7 +271,7 @@ class SolidWorksBuilder:
                     ent = sb.circle(float(pos[0]), TOP_Y_SIGN * float(pos[2] if len(pos) > 2 else 0.0),
                                     d / 2)
                 sb.dim_diameter(f"D_{spec.name}", ent, float(pos[0]) + d, 0.0)
-            feat = F.extrude_cut(self.model, sb.name, 0.0, direction=False, midplane=True)
+            feat = F.extrude_cut(self.model, sb.name, 0.0, midplane=True)
         self.params_used[f"{spec.name}.diameter"] = d
         if pattern:
             self._apply_hole_pattern(spec, pattern)
@@ -322,7 +322,7 @@ class SolidWorksBuilder:
             ]
             for i in range(4):
                 sb.line(pts[i][0], pts[i][1], pts[(i + 1) % 4][0], pts[(i + 1) % 4][1])
-        return F.extrude_cut(self.model, sb.name, mm(depth) if depth > 0 else 0.0, direction=False)
+        return F.extrude_cut(self.model, sb.name, mm(depth) if depth > 0 else 0.0)
 
     def _apply_rib(self, spec: FeatureSpec) -> Any:
         p = spec.params
@@ -465,4 +465,5 @@ def _cyl_face(component: Any, diameter_mm: float) -> Any:
             if params and abs(float(params[6]) * 1000.0 - target_r) < 0.01:
                 return face
     return None
+
 

@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """AutoCAD COM 会话层(自包含)。AutoCAD 未安装时抛 CadBackendUnavailable。"""
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ class AutoCADSession:
         self.doc: Any = None
         self.visible = visible
         self.version = version
+        self.errors: list[str] = []
 
     def connect(self) -> "AutoCADSession":
         if not HAVE_PYWIN32:
@@ -51,21 +52,26 @@ class AutoCADSession:
         return self
 
     def new_document(self, template: str | None = None) -> Any:
-        try:
-            docs = self.app.Documents
-            self.doc = docs.Add(template) if template else docs.Add()
-        except Exception as exc:  # noqa: BLE001
-            raise BuildError(
-                f"AutoCAD 新建文档失败: {exc}",
-                detail="本机注册的 AutoCAD.Application 可能不是完整版 AutoCAD(DWG TrueView/ObjectDBX 不支持建模)",
-            ) from exc
-        try:
-            has_space = self.doc.ModelSpace is not None
-        except Exception as exc:  # noqa: BLE001
-            raise BuildError(f"AutoCAD 文档不可用(可能是 DWG TrueView 等只读组件): {exc}") from exc
-        if not has_space:
-            raise BuildError("AutoCAD 文档没有 ModelSpace, 无法绘图")
-        return self.doc
+        import time
+        last = None
+        for attempt in range(3):
+            try:
+                docs = self.app.Documents
+                self.doc = docs.Add(template) if template else docs.Add()
+                for _ in range(20):
+                    try:
+                        if self.doc.ModelSpace is not None:
+                            return self.doc
+                    except Exception as exc:  # noqa: BLE001
+                        last = exc
+                    time.sleep(1.0)
+            except Exception as exc:  # noqa: BLE001
+                last = exc
+            time.sleep(2.0)
+        raise BuildError(
+            f"AutoCAD 新建文档失败: {last}",
+            detail="本机注册的 AutoCAD.Application 可能不是完整版 AutoCAD(DWG TrueView/ObjectDBX 不支持建模)",
+        )
 
     # ------------------------------------------------------------ 实体
     def add_line(self, p1: tuple[float, float], p2: tuple[float, float], layer: str | None = None) -> Any:
@@ -170,3 +176,21 @@ def _pt(p: tuple[float, float]) -> Any:
     from win32com.client import VARIANT
     import pythoncom
     return VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_R8, (float(p[0]), float(p[1]), 0.0))
+
+
+def _safe(fn):
+    """逐实体容错: 单个图元失败不中断整张图, 错误记入 session.errors。"""
+    def wrapper(self, *args, **kwargs):
+        try:
+            return fn(self, *args, **kwargs)
+        except Exception as exc:  # noqa: BLE001
+            self.errors.append(f"{fn.__name__}: {exc}")
+            return None
+    return wrapper
+
+
+for _name in ("add_line", "add_circle", "add_arc", "add_polyline", "add_rect",
+              "add_text", "add_dim_aligned", "add_dim_radial", "add_dim_diametric",
+              "create_layer"):
+    setattr(AutoCADSession, _name, _safe(getattr(AutoCADSession, _name)))
+

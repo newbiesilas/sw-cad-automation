@@ -19,7 +19,11 @@ def _extrude(model: Any, sketch_name: str, depth_m: float, *, cut: bool = False,
     except Exception:  # noqa: BLE001
         pass
     t1 = 6 if midplane else 0          # swEndCondBlind / swEndCondMidPlane
-    d1 = abs(depth_m)
+    if cut and depth_m <= 0:
+        t1 = 1                          # swEndCondThroughAll
+        d1 = 0.01
+    else:
+        d1 = abs(depth_m)
     dchk1 = draft_deg is not None
     ddir1 = False                      # 向内拔模
     dang1 = math.radians(abs(draft_deg or 0.0))
@@ -51,10 +55,10 @@ def extrude_boss(model: Any, sketch_name: str, depth_m: float, *, direction: boo
                     start_offset_m=start_offset_m, midplane=midplane, draft_deg=draft_deg)
 
 
-def extrude_cut(model: Any, sketch_name: str, depth_m: float = 0.0, *, direction: bool = False,
+def extrude_cut(model: Any, sketch_name: str, depth_m: float = 0.0, *, direction: bool = True,
                 midplane: bool = False) -> Any:
-    """depth_m<=0 表示完全贯穿。"""
-    return _extrude(model, sketch_name, depth_m if depth_m > 0 else 0.01, cut=True,
+    """depth_m<=0 表示完全贯穿; direction=True 切向 +Z(与凸台拉伸方向一致)。"""
+    return _extrude(model, sketch_name, depth_m, cut=True,
                     direction=direction, midplane=midplane)
 
 
