@@ -175,25 +175,25 @@ class SwConnection:
         return True
 
     def close_all(self) -> None:
-        try:
-            for _ in range(24):
-                if not self.sw.CloseAllDocuments(True):
-                    break
-        except Exception:  # noqa: BLE001
-            pass
-        self._owned.clear()
+        """只清理本连接创建的文档。空标题可能指向用户当前文档。"""
+        pending = []
+        for model in reversed(self._owned):
+            title = get_member(model, "GetTitle")
+            if not isinstance(title, str) or not title.strip():
+                pending.append(model)
+                continue
+            try:
+                self.sw.CloseDoc(title)
+            except Exception:
+                pending.append(model)
+        self._owned = pending[::-1]
 
     def __enter__(self) -> "SwConnection":
         self.connect()
         return self
 
     def __exit__(self, *_: Any) -> None:
-        for model in reversed(list(self._owned)):
-            try:
-                self.sw.CloseDoc(model.GetTitle())
-            except Exception:  # noqa: BLE001
-                pass
-        self._owned.clear()
+        self.close_all()
 
 
 def get_member(obj: Any, name: str, *args: Any, default: Any = None) -> Any:

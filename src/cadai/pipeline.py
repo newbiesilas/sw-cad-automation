@@ -7,13 +7,11 @@
 """
 from __future__ import annotations
 
-import hashlib
-import json
 from pathlib import Path
 from typing import Any
 
-from .errors import CadAiError, InputValidationError, DrawingParseError, BuildError
-from .models import BuildReport, DesignPlan, ParsedDrawing, StageResult, ValidationResult
+from .errors import CadAiError, InputValidationError
+from .models import BuildReport, DesignPlan, ParsedDrawing, StageResult
 from .input_validation import validate_request
 from .drawing_parser import parse_drawing
 from .param_mapper import map_to_plan
@@ -43,21 +41,15 @@ class Pipeline:
                 report.add_log("dry-run: 只生成设计计划, 不启动 CAD")
 
             # 2) 图纸解析
-            try:
-                drawing = parse_drawing(self.request)
-                report.drawing = drawing.to_dict()
-                report.add_log(f"图纸解析完成 (置信度 {drawing.confidence:.2f})")
-                for w in drawing.warnings:
-                    report.add_log(f"解析警告: {w}")
-            except DrawingParseError as exc:
-                report.failure_reason = str(exc)
-                report.status = "failed"
-                write_report(report, output_dir)
-                return report
+            drawing = parse_drawing(self.request)
+            report.drawing = drawing.to_dict()
+            report.add_log(f"图纸解析完成 (置信度 {drawing.confidence:.2f})")
+            for w in drawing.warnings:
+                report.add_log(f"解析警告: {w}")
 
             # 3) 参数映射
             plan = map_to_plan(drawing, reqs)
-            plan.parameters["__plan_hash"] = _plan_hash(plan)
+            plan.parameters["__plan_hash"] = validation_mod.plan_hash(plan)
             report.design_plan = plan.to_dict()
             report.add_log(f"参数映射完成: {len(plan.feature_tree)} 个特征, "
                            f"缺失 {len(plan.missing)}, 假设 {len(plan.assumptions)}")
@@ -72,7 +64,7 @@ class Pipeline:
 
             # 5) SolidWorks 联动工程图
             sw_stage = _find(report.stages, "solidworks_build")
-            part_path = (sw_stage.artifacts.get("part") if sw_stage else None)
+            part_path = (sw_stage.artifacts.get("part") if sw_stage and sw_stage.ok else None)
             if (sw_cfg.get("linked_drawing", False) and part_path and not reqs.get("dry_run")):
                 stage = self._stage_linked_drawing(part_path, plan, reqs)
                 report.stages.append(stage)
@@ -90,9 +82,6 @@ class Pipeline:
 
             # 7) 总校验
             report.validation = validation_mod.cross_stage_consistency(report.stages, plan)
-            if any(not s.validation.consistent for s in report.stages if not s.ok is False):
-                report.validation.consistent = all(
-                    s.validation.consistent for s in report.stages if s.ok)
             report.status = _overall_status(report)
 
         except InputValidationError as exc:
@@ -116,7 +105,10 @@ class Pipeline:
             for kind, path in written.items():
                 report.add_log(f"报告已写入: {path}")
         except Exception as exc:  # noqa: BLE001
-            report.add_log(f"报告写入失败: {exc}")
+            reason = f"报告写入失败: {exc}"
+            report.add_log(reason)
+            report.status = "failed"
+            report.failure_reason = "；".join(filter(None, (report.failure_reason, reason)))
         return report
 
     # ------------------------------------------------------------------
@@ -146,6 +138,7 @@ class Pipeline:
                 result.feature_tree = builder.feature_log
                 result.parameters_used = builder.params_used
         except Exception as exc:  # noqa: BLE001
+            result.ok = False
             result.failure_reason = f"{type(exc).__name__}: {exc}"
         finally:
             if conn is not None:
@@ -170,6 +163,7 @@ class Pipeline:
             result = linker.create(part_path, str(Path(reqs["output_dir"])),
                                    _safe_name(plan.part_name), views=views)
         except Exception as exc:  # noqa: BLE001
+            result.ok = False
             result.failure_reason = f"{type(exc).__name__}: {exc}"
         finally:
             if conn is not None:
@@ -183,16 +177,17 @@ class Pipeline:
         from .autocad.acad import AutoCADSession
         from .autocad.drawer import AutoCADDrawer
         out = Path(reqs["output_dir"])
-        ext = ".dxf" if str(reqs.get("autocad", {}).get("format", "dwg")).lower() == "dxf" else ".dwg"
+        cfg = _cfg(reqs, "autocad")
+        ext = ".dxf" if str(cfg.get("format", "dwg")).lower() == "dxf" else ".dwg"
         result = StageResult(stage="autocad_drawing", ok=False)
         try:
-            cfg = reqs.get("autocad") if isinstance(reqs.get("autocad"), dict) else {}
             session = AutoCADSession(visible=bool(cfg.get("visible", True)),
                                      version=cfg.get("version"))
             drawer = AutoCADDrawer(session)
             result = drawer.draw(plan, str(out / f"{_safe_name(plan.part_name)}{ext}"),
                                  views=cfg.get("views"))
         except Exception as exc:  # noqa: BLE001
+            result.ok = False
             result.failure_reason = f"{type(exc).__name__}: {exc}"
         return result
 
@@ -220,11 +215,6 @@ def _safe_name(name: str) -> str:
     return keep or "part"
 
 
-def _plan_hash(plan: DesignPlan) -> str:
-    payload = json.dumps(plan.to_dict(), ensure_ascii=False, sort_keys=True)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
-
-
 def _overall_status(report: BuildReport) -> str:
     stages = report.stages
     if report.failure_reason:
@@ -233,7 +223,7 @@ def _overall_status(report: BuildReport) -> str:
         return "ok" if report.validation.consistent else "partial"
     if stages and any(s.ok for s in stages):
         return "partial"
-    return "ok" if not report.failure_reason else "failed"
+    return "failed" if stages else "ok"
 
 
 def run_request(request: dict[str, Any]) -> BuildReport:

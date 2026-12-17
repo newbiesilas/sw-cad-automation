@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -80,6 +81,12 @@ def validate_request(request: dict[str, Any]) -> dict[str, Any]:
         _require(reqs["tolerance_units"] in {"drawing", "mm", "um"},
                  "requirements.tolerance_units 只能是 drawing|mm|um")
 
+    tol = reqs.get("tolerance_mm", 0.5)
+    _require(type(tol) in (int, float) and math.isfinite(tol) and tol >= 0,
+             "requirements.tolerance_mm 必须是非负有限数")
+    if "dry_run" in reqs:
+        _require(isinstance(reqs["dry_run"], bool), "requirements.dry_run 必须是 bool")
+
     # ---- cad 开关 ----
     for key in ("solidworks", "autocad"):
         node = reqs.get(key)
@@ -87,7 +94,7 @@ def validate_request(request: dict[str, Any]) -> dict[str, Any]:
             continue
         _require(isinstance(node, (bool, dict)), f"requirements.{key} 只能是 bool 或对象")
         if isinstance(node, dict):
-            for flag in ("build", "linked_drawing"):
+            for flag in ("build", "linked_drawing", "enabled", "visible"):
                 if flag in node:
                     _require(isinstance(node[flag], bool), f"requirements.{key}.{flag} 必须是 bool")
 

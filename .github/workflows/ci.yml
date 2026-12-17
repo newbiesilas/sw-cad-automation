@@ -17,5 +17,5 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install
         run: pip install -e .[dev]
-      - name: Test (offline: 校验/解析/映射/报告/dry-run 流水线)
+      - name: "Test (offline: 校验/解析/映射/报告/dry-run 流水线)"
         run: python -m pytest tests -q

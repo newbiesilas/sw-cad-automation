@@ -1,5 +1,5 @@
 {
-  "input": {"type": "json", "path": "fork_drawing.json"},
+  "input": {"type": "json", "path": "examples/fork_drawing.json"},
   "requirements": {
     "output_dir": "output/fork",
     "units": "mm",

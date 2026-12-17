@@ -4,11 +4,12 @@
 检查项:
 - 实体数量 / 体积非零 / 特征树非空
 - 包围盒 vs 设计计划包络(尺寸一致性)
-- 孔位: 按半径找圆柱面并核对轴线位置与孔径
-- 命名尺寸回读(SW 内实际值 vs 图纸/计划值)
+- 孔位: 核对圆柱面方向、轴线位置与孔径（含线性阵列）
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from typing import Any
 
@@ -34,6 +35,7 @@ def validate_solidworks_part(builder: Any, model: Any, plan: DesignPlan,
     """回读零件几何并与设计计划对账。"""
     result = ValidationResult()
 
+    bodies = []
     # 1) 实体与体积
     try:
         bodies = list(builder.iter_bodies() if hasattr(builder, "iter_bodies")
@@ -60,6 +62,8 @@ def validate_solidworks_part(builder: Any, model: Any, plan: DesignPlan,
     # 3) 包围盒 vs 包络
     box = builder.bbox_mm() if hasattr(builder, "bbox_mm") else _bbox_mm(model)
     env = plan.parameters.get("envelope_xy")
+    if box is None and env is not None:
+        _add(result, "envelope", False, "无法读取模型包围盒")
     if box is not None and env is not None:
         _add(result, "envelope_x", abs(box[0] - env["x"][0]) <= tolerance_mm,
              f"Xmin 模型 {box[0]:.2f} vs 计划 {env['x'][0]:.2f}",
@@ -79,17 +83,30 @@ def validate_solidworks_part(builder: Any, model: Any, plan: DesignPlan,
             _add(result, "max_height", abs(z - plan_h) <= tolerance_mm,
                  f"高度 模型 {z:.2f} vs 计划 {plan_h:.2f}", round(z, 2), plan_h)
 
-    # 4) 孔位与孔径
-    for spec in plan.feature_tree:
-        if spec.kind != "hole" or str(spec.params.get("axis", "z")) != "z":
-            continue
-        d = float(spec.params["diameter"])
-        pos = spec.params["position"]
-        found = _find_cyl_face(model, d / 2, pos, tolerance_mm)
-        _add(result, f"hole_{spec.name}", found is not None,
-             f"孔 {spec.name} Ø{d:g} @ ({pos[0]:g},{pos[1]:g}) " +
-             ("已定位" if found else "未找到对应圆柱面"),
-             found)
+    # 一次读取所有圆柱面，避免每个孔都跨 COM 遍历整个模型。
+    holes = [spec for spec in plan.feature_tree if spec.kind == "hole"]
+    cylinders = _cylinders_mm(bodies) if holes else []
+    for spec in holes:
+        p = spec.params
+        axis = "xyz".index(p.get("axis", "z"))
+        diameter = float(p["diameter"])
+        pattern = p.get("pattern") or {}
+        direction = pattern.get("direction", [1, 0, 0])
+        for i in range(max(1, int(pattern.get("count", 1)))):
+            pos = list(p["position"])
+            if i:
+                for j in range(len(pos)):
+                    pos[j] += direction[j] * float(pattern.get("spacing", 0)) * i
+            if len(pos) == 2:
+                pos.append(0.0)
+            name = spec.name if not i else f"{spec.name}_{i}"
+            match = next((c for c in cylinders if c["axis"] == axis
+                          and abs(c["diameter_mm"] - diameter) <= tolerance_mm
+                          and math.hypot(*(c["origin_mm"][j] - pos[j]
+                                           for j in range(3) if j != axis)) <= tolerance_mm), None)
+            _add(result, f"hole_{name}", match is not None,
+                 f"孔 {name} Ø{diameter:g} " + ("已定位" if match else "未找到匹配圆柱面"),
+                 match, {"position_mm": pos, "diameter_mm": diameter, "axis": "xyz"[axis]})
     return result
 
 
@@ -120,42 +137,49 @@ def _bbox_mm(model: Any) -> list[float] | None:
     return None
 
 
-def _find_cyl_face(model: Any, radius_mm: float, pos: list[float],
-                   tol_mm: float) -> Any:
-    """找轴线穿过 (pos[0], pos[1]) 附近、半径匹配的圆柱面。"""
-    for body in _iter_bodies(model):
-        faces = body.GetFaces() or []
-        for face in faces:
-            try:
-                surf = face.GetSurface()
-                if not surf.IsCylinder():
-                    continue
-                params = surf.CylinderParams
-                r = float(params[6]) * 1000.0
-                if abs(r - radius_mm) > tol_mm:
-                    continue
-                # 轴线: origin + t*axis; 检查是否穿过 (x,y)
-                ox, oy = float(params[0]) * 1000.0, float(params[1]) * 1000.0
-                ax, ay = float(params[3]), float(params[4])
-                t = ((pos[0] - ox) * ax + (pos[1] - oy) * ay) / (ax * ax + ay * ay + 1e-12)
-                px, py = ox + ax * t, oy + ay * t
-                if math.hypot(px - pos[0], py - pos[1]) <= tol_mm:
-                    return face
-            except Exception:  # noqa: BLE001
+def _cylinders_mm(bodies: list[Any]) -> list[dict[str, Any]]:
+    """只保留可序列化的几何量，轴向允许正反两个方向。"""
+    from .solidworks.com_layer import get_member
+
+    cylinders = []
+    for body in bodies:
+        for face in get_member(body, "GetFaces") or []:
+            surf = get_member(face, "GetSurface")
+            if surf is None or not get_member(surf, "IsCylinder"):
                 continue
-    return None
+            values = get_member(surf, "CylinderParams")
+            if values is None or len(values) < 7:
+                continue
+            params = list(map(float, values))
+            direction = params[3:6]
+            axis = max(range(3), key=lambda j: abs(direction[j]))
+            length = math.hypot(*direction)
+            if not length or abs(direction[axis]) / length < 1 - 1e-8:
+                continue
+            cylinders.append({"axis": axis, "origin_mm": [x * 1000 for x in params[:3]],
+                              "diameter_mm": params[6] * 2000})
+    return cylinders
+
+
+def plan_hash(plan: DesignPlan) -> str:
+    data = plan.to_dict()
+    data["parameters"] = {k: v for k, v in plan.parameters.items() if k != "__plan_hash"}
+    payload = json.dumps(data, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
 
 
 def cross_stage_consistency(stages: list[StageResult], plan: DesignPlan) -> ValidationResult:
     """跨阶段一致性: SW 与 AutoCAD 是否都基于同一设计计划产出。"""
     result = ValidationResult()
     produced = [s.stage for s in stages if s.ok]
-    _add(result, "single_source_of_truth",
-         all(plan.parameters.get("__plan_hash", plan.parameters) is not None for _ in produced),
-         f"已产出阶段: {produced}")
+    expected = plan.parameters.get("__plan_hash")
+    if expected:
+        _add(result, "single_source_of_truth", plan_hash(plan) == expected,
+             f"执行前后计划摘要比对，已产出阶段: {produced}")
     for s in stages:
-        _add(result, f"stage_{s.stage}", s.ok,
-             s.failure_reason or f"{s.stage} 完成")
+        ok = s.ok and s.validation.consistent
+        detail = "完成" if ok else ("校验未通过" if s.ok else "失败")
+        _add(result, f"stage_{s.stage}", ok, s.failure_reason or f"{s.stage} {detail}")
     return result
 
 
