@@ -42,20 +42,23 @@ class SolidWorksBuilder:
     def build_part(self, plan: DesignPlan, output_path: str) -> StageResult:
         """建模并把结果写入 StageResult; 任何异常都转为失败结果, 不向上抛。"""
         result = StageResult(stage="solidworks_build", ok=False)
+        restore_prompt = False
         try:
             self.conn.connect()
-            self.model = self.conn.new_part()
-            self.params_used = {}
-            self.feature_log = []
-            for spec in plan.feature_tree:
-                t0 = time.time()
-                feat = self._apply(spec)
-                self.feature_log.append({
-                    "name": spec.name, "kind": spec.kind, "params": spec.params,
-                    "feature": get_member(feat, "Name", default=None) if feat else None,
-                    "seconds": round(time.time() - t0, 3),
-                })
-            self.model.ForceRebuild3(False)
+            # swInputDimValOnCreate: prevent modal dimension prompts only during this job.
+            restore_prompt = bool(self.conn.sw.GetUserPreferenceToggle(10))
+            if restore_prompt:
+                self.conn.sw.SetUserPreferenceToggle(10, False)
+                if self.conn.sw.GetUserPreferenceToggle(10):
+                    raise BuildError("无法关闭尺寸输入弹窗")
+            for attempt in range(2):
+                self._build_features(plan)
+                if self.model.ForceRebuild3(False):
+                    break
+                if attempt:
+                    raise BuildError("重试后零件仍无法重建，未保存")
+                self.conn.discard_part(self.model)
+                result.warnings.append("首次重建失败，已丢弃未保存副本并按原计划重新建模")
             self._zoom_fit()
             self.conn.save(self.model, output_path)
             result.ok = True
@@ -64,9 +67,30 @@ class SolidWorksBuilder:
             result.failure_reason = str(exc)
         except Exception as exc:  # noqa: BLE001
             result.failure_reason = f"{type(exc).__name__}: {exc}"
+        finally:
+            if restore_prompt:
+                try:
+                    self.conn.sw.SetUserPreferenceToggle(10, True)
+                    if not self.conn.sw.GetUserPreferenceToggle(10):
+                        result.warnings.append("请恢复创建尺寸时输入数值选项")
+                except Exception:
+                    result.warnings.append("无法恢复尺寸输入选项，请检查 SolidWorks 设置")
         result.feature_tree = self.feature_log
         result.parameters_used = dict(self.params_used)
         return result
+
+    def _build_features(self, plan: DesignPlan) -> None:
+        self.model = self.conn.new_part()
+        self.params_used = {}
+        self.feature_log = []
+        for spec in plan.feature_tree:
+            t0 = time.time()
+            feat = self._apply(spec)
+            self.feature_log.append({
+                "name": spec.name, "kind": spec.kind, "params": spec.params,
+                "feature": get_member(feat, "Name", default=None) if feat else None,
+                "seconds": round(time.time() - t0, 3),
+            })
 
     # ---------------------------------------------------------------- 特征
     def _apply(self, spec: FeatureSpec) -> Any:
@@ -106,15 +130,15 @@ class SolidWorksBuilder:
     # ---------------------------------------------------------------- 拉伸类
     def _apply_extrude(self, spec: FeatureSpec, cut: bool) -> Any:
         p = spec.params
-        height = float(p.get("height", 0))
+        height = float(p.get("depth", 0) if cut else p.get("height", 0))
         plane = str(p.get("plane", "front"))
         sb = self._start_sketch(plane)
         with sb:
             self._draw_sketch_shape(sb, spec)
             self._record(sb, spec)
         feat = (F.extrude_cut if cut else F.extrude_boss)(
-            self.model, sb.name, mm(height) if not cut else (mm(height) if height > 0 else 0.0),
-            direction=False,
+            self.model, sb.name, mm(height) if not (cut and p.get("thru")) else 0.0,
+            direction=cut,
             start_offset_m=mm(float(p.get("start_offset", 0.0))),
             midplane=bool(p.get("midplane", False)),
         )
@@ -198,6 +222,9 @@ class SolidWorksBuilder:
         w, h = float(sk["width"]), float(sk["height"])
         o = sk.get("origin", [0.0, 0.0])
         x, y = float(o[0]), float(o[1])
+        if abs(x + w / 2) < 1e-9 and abs(y + h / 2) < 1e-9:
+            sb.centered_rectangle(w, h)
+            return
         sb.line(x, y, x + w, y)
         sb.line(x + w, y, x + w, y + h)
         sb.line(x + w, y + h, x, y + h)
@@ -219,7 +246,7 @@ class SolidWorksBuilder:
         if not closed:
             pairs = [(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
         for a, b in pairs:
-            sb.line(float(a[0]), float(b[0]), float(a[1]), float(b[1]))
+            sb.line(float(a[0]), float(a[1]), float(b[0]), float(b[1]))
 
     # ---------------------------------------------------------------- 凸台/孔/槽/肋
     def _apply_boss(self, spec: FeatureSpec) -> Any:

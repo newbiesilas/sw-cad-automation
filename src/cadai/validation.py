@@ -44,8 +44,11 @@ def validate_solidworks_part(builder: Any, model: Any, plan: DesignPlan,
              len(bodies), 1)
         volume = 0.0
         for body in bodies:
-            v = body.GetVolume() if body is not None else 0.0
-            volume += float(v) if isinstance(v, float) else 0.0
+            try:
+                v = body.GetVolume()
+            except AttributeError:
+                v = body.GetMassProperties(1.0)[3]
+            volume += float(v)
         _add(result, "volume_positive", volume > 0, f"体积 {volume * 1e9:.1f} mm³",
              round(volume * 1e9, 1))
     except Exception as exc:  # noqa: BLE001

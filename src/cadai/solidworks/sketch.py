@@ -28,8 +28,10 @@ class SketchBuilder:
     # ------------------------------------------------------------ 会话
     def __enter__(self) -> "SketchBuilder":
         self.model.ClearSelection2(True)
-        candidates = [self.plane, "Front Plane", "Top Plane", "Right Plane",
-                      "前视基准面", "上视基准面", "右视基准面"]
+        planes = {"front": ("Front Plane", "前视基准面"),
+                  "top": ("Top Plane", "上视基准面"),
+                  "right": ("Right Plane", "右视基准面")}
+        candidates = planes.get(self.plane.lower(), (self.plane,))
         selected = False
         for name in candidates:
             try:
@@ -64,10 +66,11 @@ class SketchBuilder:
             feat = get_member(self.model, "FirstFeature")
             while feat is not None:
                 if get_member(feat, "GetTypeName2", default="") == "ProfileFeature":
-                    name = get_member(feat, "Name", default="Sketch1")
-                    break
+                    name = get_member(feat, "Name")
                 feat = get_member(feat, "GetNextFeature")
-        return str(name or "Sketch1")
+        if not name:
+            raise BuildError("无法识别活动草图，停止以避免选中其他草图")
+        return str(name)
 
     # ------------------------------------------------------------ 图元
     def line(self, x1: float, y1: float, x2: float, y2: float) -> Any:
@@ -94,6 +97,22 @@ class SketchBuilder:
         self._check(ent, "圆弧")
         return ent
 
+    def centered_rectangle(self, width: float, height: float) -> None:
+        edges = self.model.SketchManager.CreateCenterRectangle(
+            0.0, 0.0, 0.0, mm(width / 2), mm(height / 2), 0.0)
+        if not edges:
+            raise BuildError("中心矩形创建失败")
+        for edge in edges:
+            a, b = get_member(edge, "GetStartPoint2"), get_member(edge, "GetEndPoint2")
+            if a is None or b is None:
+                continue
+            if abs(a.Y - b.Y) < 1e-10 and a.Y > 0:
+                self.dimension("WIDTH", [edge], 0, height / 2 + 8)
+            elif abs(a.X - b.X) < 1e-10 and a.X > 0:
+                self.dimension("HEIGHT", [edge], width / 2 + 8, 0)
+        if not {"WIDTH", "HEIGHT"} <= self.dimensions.keys():
+            raise BuildError("中心矩形驱动尺寸创建失败")
+
     def circle(self, cx: float, cy: float, radius: float) -> Any:
         ent = self.model.SketchManager.CreateCircle(mm(cx), mm(cy), 0, mm(cx + radius), mm(cy), 0)
         self._check(ent, "圆")
@@ -104,25 +123,15 @@ class SketchBuilder:
                   kind: str = "auto") -> bool:
         """给选中的图元加驱动尺寸并命名(尽力而为: 失败返回 False 并记警告, 不中断建模)。"""
         try:
+            self.model.ClearSelection2(True)
             for ent in entities:
-                try:
-                    get_member(ent, "Select4", True, empty_variant())
-                except Exception:  # noqa: BLE001
-                    try:
-                        get_member(ent, "Select4", True, None)
-                    except Exception:  # noqa: BLE001
-                        continue
-            dim = self.model.AddDimension2(mm(x), mm(y), 0)
+                if not get_member(ent, "Select4", True, empty_variant()):
+                    raise BuildError("尺寸图元选择失败")
+            display = self.model.AddDimension2(mm(x), mm(y), 0)
+            dim = get_member(display, "GetDimension2", 0)
             if dim is None:
-                self.dim_warnings.append(f"命名尺寸 {name} 创建失败(返回空)")
-                return False
-            try:
-                dim.Name = name
-            except Exception:  # noqa: BLE001
-                try:
-                    dim.Name = f"{name}@{self.name}"
-                except Exception:  # noqa: BLE001
-                    self.dim_warnings.append(f"命名尺寸 {name} 重命名失败")
+                raise BuildError("未取得驱动尺寸")
+            dim.Name = name
             self.dimensions[name] = dim
             return True
         except Exception as exc:  # noqa: BLE001

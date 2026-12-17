@@ -9,15 +9,22 @@ from ..errors import BuildError
 from .com_layer import mm, deg, get_member, empty_variant
 
 
+def _select_sketch_by_name(model: Any, name: str) -> bool:
+    return bool(get_member(model.Extension, "SelectByID2", name, "SKETCH", 0, 0, 0,
+                           False, 0, empty_variant(), 0))
+
+
 def _extrude(model: Any, sketch_name: str, depth_m: float, *, cut: bool = False,
              direction: bool = False, start_offset_m: float = 0.0, midplane: bool = False,
              draft_deg: float | None = None) -> Any:
     """FeatureExtrusion3 / FeatureCut4 的统一封装。"""
-    try:
-        model.Extension.SelectByID2(sketch_name, "SKETCH", 0, 0, 0, False, 0,
-                                    empty_variant(), 0)
-    except Exception:  # noqa: BLE001
-        pass
+    model.ClearSelection2(True)
+    if not _select_sketch_by_name(model, sketch_name):
+        model.ClearSelection2(True)
+        sketch = get_member(model, "FeatureByName", sketch_name)
+        if (get_member(sketch, "GetTypeName2") != "ProfileFeature"
+                or not get_member(sketch, "Select2", False, 0)):
+            raise BuildError(f"无法选择草图 {sketch_name}，已停止拉伸")
     t1 = 6 if midplane else 0          # swEndCondBlind / swEndCondMidPlane
     if cut and depth_m <= 0:
         t1 = 1                          # swEndCondThroughAll
@@ -33,7 +40,8 @@ def _extrude(model: Any, sketch_name: str, depth_m: float, *, cut: bool = False,
                 True, False, bool(direction), t1, 0, d1, 0.0,
                 False, False, False, False, 0.0, 0.0,
                 False, False, False, False, False,
-                True, True, False, False, False, 0, 0, False, False)
+                True, True, False, False, False, 3 if start_offset_m else 0,
+                abs(start_offset_m), start_offset_m < 0, False)
         else:
             feat = model.FeatureManager.FeatureExtrusion3(
                 True, False, bool(direction), t1, 0, d1, 0.0,
@@ -56,10 +64,10 @@ def extrude_boss(model: Any, sketch_name: str, depth_m: float, *, direction: boo
 
 
 def extrude_cut(model: Any, sketch_name: str, depth_m: float = 0.0, *, direction: bool = True,
-                midplane: bool = False) -> Any:
+                midplane: bool = False, start_offset_m: float = 0.0) -> Any:
     """depth_m<=0 表示完全贯穿; direction=True 切向 +Z(与凸台拉伸方向一致)。"""
     return _extrude(model, sketch_name, depth_m, cut=True,
-                    direction=direction, midplane=midplane)
+                    direction=direction, midplane=midplane, start_offset_m=start_offset_m)
 
 
 def revolve_boss(model: Any, sketch_name: str, angle_deg: float = 360.0) -> Any:
@@ -167,7 +175,8 @@ def rename_feature_depth(model: Any, feature: Any, name: str) -> bool:
     if dim is None:
         return False
     try:
-        get_member(dim, "Name") and setattr(dim, "Name", name)
-        return True
+        parameter = dim.GetDimension2(0)
+        parameter.Name = name
+        return parameter.Name == name
     except Exception:  # noqa: BLE001
         return False

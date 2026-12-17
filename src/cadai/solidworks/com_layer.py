@@ -174,6 +174,16 @@ class SwConnection:
             raise BuildError(f"STEP 导出失败: {p}")
         return True
 
+    def discard_part(self, model: Any) -> None:
+        """重试前仅丢弃本连接刚创建、尚未保存的零件。"""
+        if not self._owned or self._owned[-1] is not model:
+            raise BuildError("无法确认零件归属，停止重试")
+        title = get_member(model, "GetTitle")
+        if not isinstance(title, str) or not title.strip() or get_member(model, "GetPathName") != "":
+            raise BuildError("无法确认零件为未保存副本，停止重试")
+        self.sw.CloseDoc(title)
+        self._owned.pop()
+
     def close_all(self) -> None:
         """只清理本连接创建的文档。空标题可能指向用户当前文档。"""
         pending = []
@@ -200,7 +210,7 @@ def get_member(obj: Any, name: str, *args: Any, default: Any = None) -> Any:
     """兼容 pywin32 动态分派属性/方法差异的安全取值。"""
     try:
         attr = getattr(obj, name)
-        if callable(attr):
+        if callable(attr) and (args or "_oleobj_" not in getattr(attr, "__dict__", {})):
             return attr(*args)
         return attr
     except Exception:  # noqa: BLE001
