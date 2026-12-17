@@ -5,7 +5,24 @@
     "units": "mm",
     "missing_params": "warn",
     "assumptions": "allow",
-    "solidworks": {"build": true, "linked_drawing": true},
+    "solidworks": {"build": true, "fully_define": true, "linked_drawing": true},
+    "drawing_annotations": {
+      "title_fields": {"名称": "拨叉", "代号": "FORK-01", "材料": "ZQSn6-5-5", "质量": "—"},
+      "dimensions": [
+        {"view": "top", "kind": "vertical", "circle_mm": [90, 0, 0, 14.5], "second_circle_mm": [90, 0, 32, 12], "value_mm": 32, "position_mm": [237, 86]},
+        {"view": "top", "kind": "vertical", "circle_mm": [90, 0, 0, 14.5], "second_circle_mm": [90, 0, 13, 14.5], "value_mm": 13, "position_mm": [225, 96]},
+        {"view": "front", "kind": "diameter", "circle_mm": [90, 0, 32, 8], "position_mm": [226, 225]},
+        {"view": "front", "kind": "diameter", "circle_mm": [90, 0, 32, 12], "position_mm": [234, 177]},
+        {"view": "front", "kind": "diameter", "circle_mm": [90, 0, 13, 14.5], "position_mm": [218, 150]},
+        {"view": "front", "kind": "radius", "circle_mm": [0, 0, 3, 36], "position_mm": [123, 214]}
+      ],
+      "notes": [
+        {"position_mm": [251, 99], "text": "拨叉   /   联动验证图     1:1     mm"},
+        {"position_mm": [251, 90], "text": "轴孔 Ø16 H7    销孔 Ø5 H7 贯通    销孔中心高 22"},
+        {"position_mm": [251, 82], "text": "叉体 R54 / R36、R50 / R42    端部 8 处 R3"},
+        {"position_mm": [251, 74], "text": "颈部过渡简化，尺寸及形位公差待复核。不得投产。"}
+      ]
+    },
     "autocad": {"enabled": true, "format": "dwg", "views": ["front", "top"]},
     "tolerance_mm": 0.6,
     "notes": "拨叉示例: 图纸解析(json) -> 参数映射 -> SolidWorks 参数化建模 + 联动工程图 -> AutoCAD 出图 -> 校验报告"

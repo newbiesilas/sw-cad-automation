@@ -109,6 +109,19 @@ class SwConnection:
         self._owned.append(model)
         return model
 
+    def open_part(self, source: Path) -> Any:
+        """Reuse an open part without claiming ownership of the user's document."""
+        source = source.resolve(strict=True)
+        model = get_member(self.sw, "GetOpenDocumentByName", str(source))
+        existing = model is not None
+        if not existing:
+            model = self.sw.OpenDoc6(str(source), 1, 1, "", byref_int(), byref_int())
+        if not model or Path(get_member(model, "GetPathName") or "").resolve() != source:
+            raise BuildError("不能确认关联源零件路径")
+        if not existing:
+            self._owned.append(model)
+        return model
+
     def new_part(self, template: str | None = None) -> Any:
         return self.new_doc("part", template)
 
@@ -154,7 +167,7 @@ class SwConnection:
         raise BuildError(f"找不到 {doc_type} 模板, 请显式传入 template 路径")
 
     def save(self, model: Any, path: str | os.PathLike[str]) -> bool:
-        p = str(path)
+        p = str(Path(path).resolve())
         parent = Path(p).parent
         parent.mkdir(parents=True, exist_ok=True)
         errors, warnings = byref_int(), byref_int()

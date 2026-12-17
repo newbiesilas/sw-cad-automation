@@ -36,8 +36,9 @@ def _extrude(model: Any, sketch_name: str, depth_m: float, *, cut: bool = False,
     dang1 = math.radians(abs(draft_deg or 0.0))
     try:
         if cut:
+            both = midplane and depth_m <= 0
             feat = model.FeatureManager.FeatureCut4(
-                True, False, bool(direction), t1, 0, d1, 0.0,
+                not both, False, bool(direction), t1, t1 if both else 0, d1, d1 if both else 0.0,
                 False, False, False, False, 0.0, 0.0,
                 False, False, False, False, False,
                 True, True, False, False, False, 3 if start_offset_m else 0,
@@ -86,15 +87,11 @@ def fillet(model: Any, radius_mm: float, edges: list[Any]) -> Any:
     if not edges:
         raise BuildError("圆角: 未提供边线")
     model.ClearSelection2(True)
-    n = 0
     for edge in edges:
-        try:
-            get_member(edge, "Select4", True, None)
-            n += 1
-        except Exception:  # noqa: BLE001
-            continue
-    if n == 0:
-        raise BuildError("圆角: 边线选择失败")
+        if not get_member(edge, "Select4", True, empty_variant()):
+            raise BuildError("圆角: 边线选择失败")
+    if model.SelectionManager.GetSelectedObjectCount2(-1) != len(edges):
+        raise BuildError("圆角选边数量不匹配")
     feat = model.FeatureManager.FeatureFillet(195, mm(radius_mm), 0, 0)
     if feat is None:
         raise BuildError(f"圆角 R{radius_mm:g} 创建失败(几何不允许)")
@@ -106,10 +103,10 @@ def chamfer(model: Any, distance_mm: float, edges: list[Any], angle_deg: float =
         raise BuildError("倒角: 未提供边线")
     model.ClearSelection2(True)
     for edge in edges:
-        try:
-            get_member(edge, "Select4", True, None)
-        except Exception:  # noqa: BLE001
-            pass
+        if not get_member(edge, "Select4", True, empty_variant()):
+            raise BuildError("倒角: 边线选择失败")
+    if model.SelectionManager.GetSelectedObjectCount2(-1) != len(edges):
+        raise BuildError("倒角选边数量不匹配")
     feat = model.FeatureManager.InsertFeatureChamfer(4, 1, mm(distance_mm), deg(angle_deg), 0, 0, 0, 0)
     if feat is None:
         raise BuildError(f"倒角 C{distance_mm:g} 创建失败")
@@ -135,26 +132,31 @@ def body_bbox_mm(model: Any) -> list[float] | None:
     return None
 
 
-def vertical_edges_near(model: Any, x_mm: float, y_mm: float, tol_mm: float = 1.5) -> list[Any]:
-    """按中点坐标找竖直棱边(用于圆角/倒角)。"""
-    out: list[Any] = []
+def vertical_edges(model: Any):
+    """Collect vertical edges once per feature, before the topology changes."""
     for body in iter_bodies(model):
         edges = get_member(body, "GetEdges", default=None) or []
         for edge in edges:
-            try:
-                curve = edge.GetCurve()
-                if not curve.IsLine():
-                    continue
-                sp = curve.StartPoint
-                ep = curve.EndPoint
-                sx, sy = sp.X * 1000.0, sp.Y * 1000.0
-                ex, ey = ep.X * 1000.0, ep.Y * 1000.0
-                if abs(sx - ex) < 1e-6 and abs(sy - ey) < 1e-6:
-                    if abs(sx - x_mm) < tol_mm and abs(sy - y_mm) < tol_mm:
-                        out.append(edge)
-            except Exception:  # noqa: BLE001
+            if not get_member(get_member(edge, "GetCurve"), "IsLine"):
                 continue
-    return out
+            a = get_member(get_member(edge, "GetStartVertex"), "GetPoint")
+            b = get_member(get_member(edge, "GetEndVertex"), "GetPoint")
+            if a and b and math.dist(a[:2], b[:2]) < 1e-8 and abs(a[2] - b[2]) > 1e-8:
+                yield a[0] * 1000, a[1] * 1000, edge
+
+
+def circular_edges(model, x, y, z, diameter):
+    """Match a circular edge by centre and diameter in mm."""
+    matches = []
+    for body in iter_bodies(model):
+        for edge in get_member(body, "GetEdges") or []:
+            curve = get_member(edge, "GetCurve")
+            if not get_member(curve, "IsCircle"):
+                continue
+            data = get_member(curve, "CircleParams")
+            if data and math.dist([v*1000 for v in data[:3]], [x,y,z]) < 0.01 and abs(data[6]*2000 - diameter) < 0.01:
+                matches.append(edge)
+    return matches
 
 
 def feature_names(model: Any) -> list[str]:

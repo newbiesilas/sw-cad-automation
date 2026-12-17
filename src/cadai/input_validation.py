@@ -94,7 +94,7 @@ def validate_request(request: dict[str, Any]) -> dict[str, Any]:
             continue
         _require(isinstance(node, (bool, dict)), f"requirements.{key} 只能是 bool 或对象")
         if isinstance(node, dict):
-            for flag in ("build", "linked_drawing", "enabled", "visible"):
+            for flag in ("build", "linked_drawing", "enabled", "visible", "fully_define"):
                 if flag in node:
                     _require(isinstance(node[flag], bool), f"requirements.{key}.{flag} 必须是 bool")
 

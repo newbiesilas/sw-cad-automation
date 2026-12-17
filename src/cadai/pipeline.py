@@ -124,7 +124,7 @@ class Pipeline:
             sw_cfg = reqs.get("solidworks")
             version = sw_cfg.get("version") if isinstance(sw_cfg, dict) else None
             conn = SwConnection(version=version)
-            builder = SolidWorksBuilder(conn)
+            builder = SolidWorksBuilder(conn, fully_define=_cfg(reqs, "solidworks").get("fully_define", False))
             result = builder.build_part(plan, str(part_path))
             if result.ok:
                 # 校验: 与计划对账
@@ -161,7 +161,8 @@ class Pipeline:
             conn = SwConnection(version=version)
             linker = LinkedDrawing(conn)
             result = linker.create(part_path, str(Path(reqs["output_dir"])),
-                                   _safe_name(plan.part_name), views=views)
+                                   _safe_name(plan.part_name), views=views,
+                                   annotations=reqs.get("drawing_annotations"))
         except Exception as exc:  # noqa: BLE001
             result.ok = False
             result.failure_reason = f"{type(exc).__name__}: {exc}"

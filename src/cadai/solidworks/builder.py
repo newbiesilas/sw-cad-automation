@@ -15,6 +15,7 @@ import os
 import time
 from typing import Any
 
+from ..sector import sector_arcs
 from ..errors import BuildError
 from ..models import DesignPlan, FeatureSpec, StageResult, ValidationResult
 from . import features as F
@@ -32,7 +33,8 @@ PLANE_ALIASES = {
 class SolidWorksBuilder:
     """把 DesignPlan 建成可编辑参数化零件。"""
 
-    def __init__(self, conn: SwConnection):
+    def __init__(self, conn: SwConnection, *, fully_define: bool = False):
+        self.fully_define = fully_define
         self.conn = conn
         self.model: Any = None
         self.params_used: dict[str, Any] = {}
@@ -119,7 +121,7 @@ class SolidWorksBuilder:
             raise BuildError(f"[{spec.name}] {exc}") from exc
 
     def _start_sketch(self, plane: str) -> SketchBuilder:
-        return SketchBuilder(self.model, plane)
+        return SketchBuilder(self.model, plane, fully_define=self.fully_define)
 
     def _record(self, sb: SketchBuilder, spec: FeatureSpec) -> None:
         for name, dim in sb.dimensions.items():
@@ -180,42 +182,22 @@ class SolidWorksBuilder:
             sb.line(float(a[0]), float(a[1]), float(b[0]), float(b[1]))
 
     def _shape_annular(self, sb: SketchBuilder, sk: dict[str, Any]) -> None:
-        """环形扇区: 用采样折线保证闭合(内外圆弧 + 端面), 并加 R_OUTER/R_INNER 驱动尺寸。"""
-        c = sk.get("center", [0.0, 0.0])
-        cx, cy = float(c[0]), float(c[1])
-        r_out = float(sk["outer_r"])
-        r_in = float(sk["inner_r"])
-        a2 = float(sk["end_deg"])                       # 下端点角度(通常为负)
-        tip_x = sk.get("tip_x")
-        if tip_x is not None:
-            a1o = math.degrees(math.acos(max(-1.0, min(1.0, (tip_x - cx) / r_out))))
-            a1i = math.degrees(math.acos(max(-1.0, min(1.0, (tip_x - cx) / r_in))))
-        else:
-            a1o = a1i = float(sk["start_deg"])
-        pts: list[tuple[float, float]] = []
-        # 外圆: +a1o -> a2 顺时针
-        n = max(4, int(abs(a1o - a2) / 4.0))
-        for i in range(n + 1):
-            a = a1o + (a2 - a1o) * i / n
-            pts.append((cx + r_out * math.cos(math.radians(a)),
-                        cy + r_out * math.sin(math.radians(a))))
-        # 下端面
-        pts.append((cx + r_in * math.cos(math.radians(a2)),
-                    cy + r_in * math.sin(math.radians(a2))))
-        # 内圆: -a1i -> +a1i 逆时针
-        n2 = max(4, int(2 * a1i / 4.0))
-        for i in range(n2 + 1):
-            a = -a1i + 2 * a1i * i / n2
-            pts.append((cx + r_in * math.cos(math.radians(a)),
-                        cy + r_in * math.sin(math.radians(a))))
-        # 上端面
-        pts.append((cx + r_out * math.cos(math.radians(a1o)),
-                    cy + r_out * math.sin(math.radians(a1o))))
-        for i in range(len(pts) - 1):
-            sb.line(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1])
-        # 驱动尺寸: 圆心到最右/最左顶点的距离 = 外/内半径
-        sb.dim_distance("R_OUTER", (cx, cy), (cx + r_out, cy), cx + r_out * 1.5, cy)
-        sb.dim_distance("R_INNER", (cx, cy), (cx - r_in, cy), cx - r_in * 1.5, cy)
+        cx, cy = sk.get("center", [0, 0])
+        outer, inner = sector_arcs(sk)
+        def point(arc, end):
+            r, start, sweep = arc
+            a = start + end * sweep
+            return cx + r * math.cos(a), cy + r * math.sin(a)
+
+        a, b = point(outer, 0), point(outer, 1)
+        c, d = point(inner, 1), point(inner, 0)
+        sign = 1 if outer[2] > 0 else -1
+        out = sb.arc_pts(cx, cy, *a, *b, sign)
+        sb.line(*b, *c)
+        inside = sb.arc_pts(cx, cy, *c, *d, -sign)
+        sb.line(*d, *a)
+        sb.dim_radius("R_OUTER", out, cx + outer[0] * 1.2, cy + 12)
+        sb.dim_radius("R_INNER", inside, cx + inner[0] * 0.7, cy - 12)
 
     @staticmethod
     def _shape_rect(sb: SketchBuilder, sk: dict[str, Any]) -> None:
@@ -270,8 +252,13 @@ class SolidWorksBuilder:
             with sb2:
                 ent2 = sb2.circle(x, y, float(p["top_diameter"]) / 2)
                 sb2.dim_diameter(f"D_{spec.name}_TOP", ent2, x + float(p["top_diameter"]), y)
-            F.extrude_boss(self.model, sb2.name, mm(float(p["top_height"])),
-                           direction=False, start_offset_m=mm(start))
+            upper = float(p["top_height"]) - h
+            if upper <= 0:
+                raise BuildError("台阶总高必须超过下段高度")
+            top = F.extrude_boss(self.model, sb2.name, mm(upper), start_offset_m=mm(start + h))
+            F.rename_feature_depth(self.model, top, f"{spec.name}_TOP_DEPTH")
+            self.params_used[f"{spec.name}.top_offset"] = start + h
+            self.params_used[f"{spec.name}.top_depth"] = upper
         return feat
 
     def _apply_hole(self, spec: FeatureSpec) -> Any:
@@ -288,16 +275,13 @@ class SolidWorksBuilder:
                 sb.dim_diameter(f"D_{spec.name}", ent, float(pos[0]) + d, float(pos[1]))
             feat = F.extrude_cut(self.model, sb.name, mm(depth) if depth > 0 else 0.0)
         else:
-            # 横向孔: Top 平面(axis=x/y), 局部 y = TOP_Y_SIGN * z
-            sb = self._start_sketch("top")
+            if axis not in ("x", "y") or len(pos) != 3 or depth > 0:
+                raise BuildError("横向孔需要三维坐标，当前仅支持贯穿孔")
+            sb = self._start_sketch("top" if axis == "y" else "right")
+            u, v = (pos[0], -pos[2]) if axis == "y" else (-pos[2], pos[1])
             with sb:
-                if axis == "x":
-                    ent = sb.circle(float(pos[2] if len(pos) > 2 else 0.0),
-                                    TOP_Y_SIGN * float(pos[1]), d / 2)
-                else:
-                    ent = sb.circle(float(pos[0]), TOP_Y_SIGN * float(pos[2] if len(pos) > 2 else 0.0),
-                                    d / 2)
-                sb.dim_diameter(f"D_{spec.name}", ent, float(pos[0]) + d, 0.0)
+                ent = sb.circle(u, v, d / 2)
+                sb.dim_diameter(f"D_{spec.name}", ent, u + d, v)
             feat = F.extrude_cut(self.model, sb.name, 0.0, midplane=True)
         self.params_used[f"{spec.name}.diameter"] = d
         if pattern:
@@ -386,12 +370,23 @@ class SolidWorksBuilder:
         p = spec.params
         edges_raw = p.get("edges", [])
         edges: list[Any] = []
+        vertical = None
         for e in edges_raw:
-            if isinstance(e, (list, tuple)) and len(e) >= 2:
-                edges.extend(F.vertical_edges_near(self.model, float(e[0]), float(e[1]),
-                                                   float(p.get("tol_mm", 1.5))))
+            if isinstance(e, dict) and "circle" in e:
+                matches = F.circular_edges(self.model, *e["circle"])
+            else:
+                if vertical is None:
+                    vertical = list(F.vertical_edges(self.model))
+                matches = [edge for x, y, edge in vertical
+                           if math.hypot(x - e[0], y - e[1]) <= float(p.get("tol_mm", 1.5))]
+            if len(matches) != 1:
+                raise BuildError(f"{spec.name}: 边 {e} 匹配到 {len(matches)} 条，要求唯一")
+            if any(matches[0] is edge for edge in edges):
+                raise BuildError(f"{spec.name}: 重复选边 {e}")
+            edges.append(matches[0])
         if not edges:
             raise BuildError(f"圆角/倒角 {spec.name}: 找不到指定位置的竖边")
+        self.params_used[f"{spec.name}.selected_edges"] = len(edges)
         if chamfer:
             return F.chamfer(self.model, float(p["distance"]), edges,
                              float(p.get("angle_deg", 45.0)))

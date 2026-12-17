@@ -17,7 +17,8 @@ from .com_layer import mm, get_member, empty_variant
 class SketchBuilder:
     """一个草图会话。"""
 
-    def __init__(self, model: Any, plane: str = "Front Plane"):
+    def __init__(self, model: Any, plane: str = "Front Plane", *, fully_define: bool = False):
+        self.fully_define = fully_define
         self.model = model
         self.plane = plane
         self.name: str | None = None
@@ -56,9 +57,30 @@ class SketchBuilder:
         self.name = self._sketch_name()
         return self
 
-    def __exit__(self, *_: Any) -> None:
-        self.model.SketchManager.InsertSketch(True)
+    def __exit__(self, error_type, *_: Any) -> None:
+        try:
+            if error_type is None and self.fully_define:
+                self._define_from_origin()
+        finally:
+            self.model.SketchManager.InsertSketch(True)
+            self.model.ClearSelection2(True)
+
+    def _define_from_origin(self) -> None:
+        active = self.model.SketchManager.ActiveSketch
+        if get_member(active, "GetConstrainedStatus") == 3:
+            return
         self.model.ClearSelection2(True)
+        origins = ("Point1@Origin", "点1@原点", "Point1@原点", "点1@Origin")
+        if not any(self.model.Extension.SelectByID2(
+                name, "EXTSKETCHPOINT", 0, 0, 0, False, 6, empty_variant(), 0)
+                for name in origins):
+            raise BuildError(f"{self.name}: 无法定位草图尺寸原点")
+        # Mark 6 supplies both datum directions. Do not use fixed geometry.
+        self.model.SketchManager.FullyDefineSketch(
+            True, True, 1023, True, 1, empty_variant(), 1, empty_variant(), 1, 1)
+        status = get_member(active, "GetConstrainedStatus")
+        if status != 3:
+            raise BuildError(f"{self.name}: 完全定义未通过，约束状态 {status}")
 
     def _sketch_name(self) -> str:
         name = get_member(self.sketch, "Name", default=None)

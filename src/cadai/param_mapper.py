@@ -13,6 +13,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from .sector import sector_extents
 from .errors import MissingParameterError
 from .models import DesignPlan, FeatureSpec, ParsedDrawing
 
@@ -205,8 +206,8 @@ class ParameterMapper:
                 r = float(p.get("diameter", 0)) / 2
                 xs += [pos[0] - r, pos[0] + r]
                 ys += [pos[1] - r, pos[1] + r]
-                z_max = max(z_max, float(p.get("height", 0) or 0),
-                            float(p.get("top_height", 0) or 0))
+                height = max(float(p.get("height") or 0), float(p.get("top_height") or 0))
+                z_max = max(z_max, float(p.get("start_offset") or 0) + height)
             elif spec.kind == "rib":
                 zs = [float(pt[1]) for pt in p.get("profile_points", [])]
                 z_max = max(z_max, max(zs) if zs else 0.0)
@@ -239,12 +240,7 @@ class ParameterMapper:
         if kind == "polygon":
             pts = [(float(p[0]), float(p[1])) for p in sk.get("points", [])]
         elif kind == "annular_sector":
-            c = sk.get("center", spec.params.get("center", [0, 0]))
-            r = float(sk.get("outer_r", spec.params.get("outer_r", 0)))
-            a1 = math.radians(float(sk.get("start_deg", 0)))
-            a2 = math.radians(float(sk.get("end_deg", 0)))
-            for a in (a1, a2, 0.0, math.pi / 2, math.pi):
-                pts.append((c[0] + r * math.cos(a), c[1] + r * math.sin(a)))
+            pts.extend(sector_extents(sk))
         elif kind == "rect":
             w = float(sk.get("width", 0)); h = float(sk.get("height", 0))
             o = sk.get("origin", [0, 0])
