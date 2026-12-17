@@ -32,7 +32,7 @@ class Pipeline:
     def run(self) -> BuildReport:
         """执行全流程; 永不抛出(所有失败进入报告)。"""
         report = self.report
-        output_dir = "."
+        output_dir = None
         try:
             # 1) 输入校验
             self.request = validate_request(self.request)
@@ -108,6 +108,9 @@ class Pipeline:
             report.failure_reason = f"未预期异常 {type(exc).__name__}: {exc}"
             report.add_log(report.failure_reason)
 
+        # 输入校验通过前没有可信的输出目录，避免覆盖当前目录的报告。
+        if output_dir is None:
+            return report
         try:
             written = write_report(report, output_dir)
             for kind, path in written.items():

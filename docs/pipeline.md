@@ -8,8 +8,7 @@
     "type": "json",                    // json | image | pdf | auto
     "path": "examples/fork_drawing.json",   // json 也可用 "data": {...} 直接内联
     "vision": {                         // 仅 image 后端需要
-      "base_url": "https://api.openai.com/v1",
-      "api_key": "sk-...", "model": "gpt-4o"
+      "model": "gpt-4o"                 // 地址和密钥由环境提供，见 drawing-parser-api.md
     }
   },
   "requirements": {

@@ -50,12 +50,30 @@
 
 ## 视觉模型配置
 
-请求内 `input.vision` 节点（或环境变量 `CADAI_VISION_BASE_URL/API_KEY/MODEL`）：
+本工具在本地运行，没有用户登录、会话或刷新令牌。JSON 和 PDF 后端在本地解析。图片（包括 auto 识别出的图片）会上传至配置的视觉服务，**即使指定了 `--dry-run`**。请先确认图纸允许外发。如需离线运行，请使用结构化 JSON。
+
+安装 `pip install -e ".[vision]"`，通过本机环境或密钥管理工具注入以下变量。
+
+| 变量 | 用途 |
+| --- | --- |
+| `CADAI_VISION_BASE_URL` | 可信服务根地址，如 `https://api.openai.com/v1` |
+| `CADAI_VISION_API_KEY` | 服务颁发的 API Key，请勿提交至版本库 |
+| `CADAI_VISION_MODEL` | 默认模型，可用 `input.vision.model` 覆盖 |
+
+请求示例（地址和密钥均来自环境）。
 
 ```json
-{"base_url": "https://api.openai.com/v1", "api_key": "sk-...", "model": "gpt-4o",
- "prompt_extra": "额外领域要求(追加到系统提示)"}
+{
+  "input": {"type": "image", "path": "part.png",
+            "vision": {"model": "gpt-4o", "prompt_extra": "注意孔径公差"}},
+  "requirements": {"output_dir": "output/part", "dry_run": true}
+}
 ```
+
+1. `parse_drawing` 将 `input.vision` 传给 `ImageBackend`。非空的请求字段优先。使用环境密钥时必须设置环境地址，请求地址若有填写，去除末尾斜杠后必须与环境地址完全一致。旧请求若只在 JSON 中指定地址，请将该地址移至环境变量。
+2. 兼容显式 `input.vision.api_key` 和 `base_url`，此时请自行确认目标可信。仅接受 HTTPS，允许 localhost、127.0.0.1、[::1] 使用 HTTP。禁止自动重定向。
+3. 每次向 `{base_url}/chat/completions` 发起 POST，使用 `Authorization: Bearer <API Key>`。请求体包含模型、提示词和 Base64 图片。应用不签发、刷新或缓存令牌，轮换密钥后请更新运行环境。
+4. 服务返回的消息文本经 JSON 提取和图纸校验后进入建模流程。HTTP 错误只报告状态码和排查提示，不附原始响应体。401 请检查密钥，403 请检查权限，429 请检查配额。报告可能包含解析出的图纸数据，请按图纸密级保管。
 
 ## 校验规则（validate_drawing_data）
 

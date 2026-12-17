@@ -11,4 +11,6 @@ build/
 *.dwl2
 *.log
 work/
+.env
+.env.local
 output/

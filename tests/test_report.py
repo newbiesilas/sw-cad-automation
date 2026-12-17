@@ -47,3 +47,14 @@ def test_summary_contains_missing_and_assumptions():
     assert "height" in md
     assert "boss1.position" in md
     assert "solidworks_build" in md
+
+
+def test_invalid_request_preserves_current_directory(tmp_path, monkeypatch):
+    from cadai import run_request
+
+    monkeypatch.chdir(tmp_path)
+    existing = tmp_path / "report.json"
+    existing.write_text("{}", encoding="utf8")
+    assert run_request({}).status == "failed"
+    assert existing.read_text("utf8") == "{}"
+    assert not (tmp_path / "summary.md").exists()

@@ -17,6 +17,8 @@
 
 ## 快速开始
 
+**图片输入会上传图纸，`--dry-run` 也会发送请求。** 请先阅读[视觉服务配置与密钥管理](docs/drawing-parser-api.md#视觉模型配置)。离线试跑可使用下方 JSON 示例。
+
 ```bash
 # 1. 依赖(Windows 原生 CAD 需要 pywin32; 可选 pymupdf/requests)
 pip install -e .[windows-cad]

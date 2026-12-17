@@ -53,6 +53,11 @@ def parse_drawing(request: dict[str, Any]) -> ParsedDrawing:
     if backend_cls is None:
         raise DrawingParseError(f"未知后端: {itype!r}")
     try:
+        if itype == "image":
+            cfg = inp.get("vision", {})
+            if not isinstance(cfg, dict):
+                raise DrawingParseError("input.vision 必须是 JSON 对象")
+            return backend_cls(cfg).parse(str(inp["path"]))
         return backend_cls().parse(str(inp["path"]))
     except DrawingParseError:
         raise

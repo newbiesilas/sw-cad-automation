@@ -26,7 +26,7 @@
 ```jsonc
 {
   "input": {"type": "json|image|pdf", "path": "...",  // json 也可直接给 "data": {...}
-            "vision": {"base_url": "...", "api_key": "...", "model": "gpt-4o"}},
+            "vision": {"model": "gpt-4o"}},
   "requirements": {
     "output_dir": "output/xxx",
     "units": "mm",

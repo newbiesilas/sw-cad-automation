@@ -24,7 +24,7 @@ dependencies = []
 windows-cad = ["pywin32>=305"]
 pdf = ["pymupdf>=1.23"]
 vision = ["requests>=2.31"]
-dev = ["pytest>=7.4"]
+dev = ["pytest>=7.4", "requests>=2.31"]
 
 [project.scripts]
 cadai = "cadai.cli:main"

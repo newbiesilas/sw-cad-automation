@@ -1,11 +1,9 @@
 # -*- coding: utf-8 -*-
 """图像后端: 调用可插拔视觉模型(OpenAI 兼容接口), 输出标准图纸 JSON 再走确定性校验。
 
-配置(请求内 `vision` 节点, 优先级高于环境变量):
+配置示例（环境密钥仅用于 CADAI_VISION_BASE_URL，详见 docs/drawing-parser-api.md）:
   {
     "vision": {
-      "base_url": "https://api.openai.com/v1",
-      "api_key": "sk-...",            # 或环境变量 CADAI_VISION_API_KEY
       "model": "gpt-4o",
       "prompt_extra": "..."           # 追加到系统提示的领域要求
     }
@@ -18,6 +16,7 @@ import json
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..errors import DrawingParseError
 from ..input_validation import validate_drawing_data
@@ -80,10 +79,11 @@ class ImageBackend(ParserBackend):
 
     # ------------------------------------------------------------------
     def _ask_vision_model(self, path: Path) -> dict[str, Any]:
-        base_url = self.cfg.get("base_url") or os.environ.get("CADAI_VISION_BASE_URL")
+        trusted_url = os.environ.get("CADAI_VISION_BASE_URL", "").rstrip("/")
+        base_url = self.cfg.get("base_url") or trusted_url
         api_key = self.cfg.get("api_key") or os.environ.get("CADAI_VISION_API_KEY")
         model = self.cfg.get("model") or os.environ.get("CADAI_VISION_MODEL")
-        if not (base_url and api_key and model):
+        if not all(isinstance(v, str) and v.strip() for v in (base_url, api_key, model)):
             raise DrawingParseError(
                 "图像解析需要视觉模型配置",
                 hints=[
@@ -92,6 +92,21 @@ class ImageBackend(ParserBackend):
                     "或先用任意视觉模型把图纸整理成 json, 走 input.type=json",
                 ],
             )
+        base_url = base_url.rstrip("/")
+        if not self.cfg.get("api_key") and base_url != trusted_url:
+            raise DrawingParseError("使用环境密钥时，服务地址必须与 CADAI_VISION_BASE_URL 一致")
+        try:
+            url = urlsplit(base_url)
+            _ = url.port  # 校验端口格式与范围
+        except ValueError:
+            raise DrawingParseError("视觉模型服务地址无效") from None
+        local_http = url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1", "::1"}
+        if (not url.hostname or url.username is not None or "?" in base_url or "#" in base_url
+                or "\\" in base_url or any(c.isspace() for c in base_url)
+                or (url.scheme != "https" and not local_http)):
+            raise DrawingParseError("服务地址须为 HTTPS 或本机 HTTP，不能包含凭证、查询参数或片段")
+        if not api_key.isascii() or not api_key.isprintable() or any(c.isspace() for c in api_key):
+            raise DrawingParseError("视觉模型 API Key 格式无效")
         try:
             import requests  # 可选依赖
         except ImportError:
@@ -114,13 +129,29 @@ class ImageBackend(ParserBackend):
             ],
             "temperature": 0.0,
         }
-        resp = requests.post(f"{base_url.rstrip('/')}/chat/completions", json=payload,
-                             headers={"Authorization": f"Bearer {api_key}"}, timeout=180)
+        try:
+            resp = requests.post(
+                f"{base_url}/chat/completions", json=payload,
+                headers={"Authorization": f"Bearer {api_key}"},
+                timeout=180, allow_redirects=False,
+            )
+        except requests.Timeout:
+            raise DrawingParseError("视觉模型请求超时") from None
+        except requests.RequestException:
+            raise DrawingParseError("视觉模型连接失败，请检查服务地址和网络") from None
         if resp.status_code != 200:
-            raise DrawingParseError(f"视觉模型请求失败 HTTP {resp.status_code}: {resp.text[:300]}")
-        content = resp.json()["choices"][0]["message"]["content"]
-        data = self._extract_json(content)
-        return data
+            hint = {
+                401: "，请检查 API Key", 403: "，请检查模型访问权限",
+                429: "，请检查额度或稍后重试",
+            }.get(resp.status_code, "")
+            raise DrawingParseError(f"视觉模型请求失败 HTTP {resp.status_code}{hint}")
+        try:
+            content = resp.json()["choices"][0]["message"]["content"]
+            if not isinstance(content, str):
+                raise TypeError
+        except (ValueError, KeyError, IndexError, TypeError):
+            raise DrawingParseError("视觉模型响应缺少有效的消息文本") from None
+        return self._extract_json(content)
 
     @staticmethod
     def _extract_json(content: str) -> dict[str, Any]:
@@ -133,7 +164,7 @@ class ImageBackend(ParserBackend):
             text = text.strip()
         start, end = text.find("{"), text.rfind("}")
         if start < 0 or end <= start:
-            raise DrawingParseError(f"视觉模型输出不含 JSON 对象: {content[:300]}")
+            raise DrawingParseError("视觉模型输出不含 JSON 对象")
         try:
             data = json.loads(text[start:end + 1])
         except json.JSONDecodeError as exc:
