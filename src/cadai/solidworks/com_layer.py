@@ -21,7 +21,7 @@ try:  # Windows 依赖, Linux/CI 下不导入也不崩溃
 except ImportError:  # pragma: no cover - 非 Windows
     pythoncom = pywintypes = None
     Dispatch = GetActiveObject = None
-    VARIANT = lambda *a, **k: None  # noqa: E731
+    VARIANT = None
     HAVE_PYWIN32 = False
 
 MM_PER_M = 1000.0

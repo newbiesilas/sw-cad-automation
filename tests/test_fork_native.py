@@ -107,3 +107,12 @@ def test_replay_measured_fork_faces():
     one_side = [f for f in data["main"]["faces"] if not (abs(f[1][4]) > .99 and f[2][1] > 0)]
     with pytest.raises(RuntimeError, match="cross hole"):
         verify(one_side)
+
+
+def test_optional_com_helpers_without_pywin32(monkeypatch):
+    from cadai.solidworks import com_layer
+
+    monkeypatch.setattr(com_layer, "pythoncom", None)
+    monkeypatch.setattr(com_layer, "VARIANT", None)
+    assert com_layer.empty_variant() is None
+    assert com_layer.byref_int() == 0
